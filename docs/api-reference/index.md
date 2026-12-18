@@ -1894,6 +1894,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | conditions represent the current state of the Network resource.<br />Each condition has a unique type and reflects the status of a specific aspect of the resource.<br />The status of each condition is one of True, False, or Unknown. |  | Optional: \{\} <br /> |
+| `vni` _integer_ | vni is the allocated VNI value. Nil when no VNI has been allocated yet. |  | Optional: \{\} <br /> |
+| `fabricRef` _[LocalObjectReference](#localobjectreference)_ | fabricRef references the Fabric that realizes this Network. |  | Optional: \{\} <br /> |
+| `attachmentCount` _integer_ | attachmentCount is the number of NetworkAttachments referencing this Network. |  | Optional: \{\} <br /> |
 
 
 #### Peering
@@ -5388,6 +5391,7 @@ _Appears in:_
 - [NetworkAttachmentInterfaceStatus](#networkattachmentinterfacestatus)
 - [NetworkAttachmentSpec](#networkattachmentspec)
 - [NetworkSpec](#networkspec)
+- [NetworkStatus](#networkstatus)
 - [NetworkVirtualizationEdgeSpec](#networkvirtualizationedgespec)
 - [NextHop](#nexthop)
 - [OSPFInterface](#ospfinterface)

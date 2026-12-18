@@ -65,6 +65,15 @@ const (
 	OverlayConvergedCondition = "OverlayConverged"
 )
 
+// Network condition types.
+const (
+	// VNIAllocatedCondition reports whether a VNI has been successfully claimed from the Fabric's vniPool.
+	VNIAllocatedCondition = "VNIAllocated"
+
+	// RealizedCondition reports whether the Network has been fully realized on at least one Fabric.
+	RealizedCondition = "Realized"
+)
+
 // Fabric condition reasons.
 const (
 	// ConvergedReason indicates all child resources report Operational=True.
@@ -112,6 +121,21 @@ const (
 	// StretchedNetworkNotSupportedReason indicates that a Network
 	// resolves to multiple Fabrics or a Fabric other than the one owning its VNI Claim.
 	StretchedNetworkNotSupportedReason = "StretchedNetworkNotSupported"
+)
+
+// Network condition reasons.
+const (
+	// VNIAllocatedReason indicates that a VNI has been successfully allocated.
+	VNIAllocatedReason = "VNIAllocated"
+
+	// VNINotAllocatedReason indicates that a VNI has not yet been allocated.
+	VNINotAllocatedReason = "VNINotAllocated"
+
+	// RealizedReason indicates that the Network has been realized on at least one Fabric.
+	RealizedReason = "Realized"
+
+	// NotRealizedReason indicates that the Network has not yet been realized.
+	NotRealizedReason = "NotRealized"
 )
 
 // VTEP label and reason constants.

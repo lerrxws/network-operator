@@ -102,6 +102,11 @@ spec:
               Read-only.
               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status
             properties:
+              attachmentCount:
+                description: attachmentCount is the number of NetworkAttachments referencing
+                  this Network.
+                format: int32
+                type: integer
               conditions:
                 description: |-
                   conditions represent the current state of the Network resource.
@@ -165,6 +170,25 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              fabricRef:
+                description: fabricRef references the Fabric that realizes this Network.
+                properties:
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-map-type: atomic
+              vni:
+                description: vni is the allocated VNI value. Nil when no VNI has been
+                  allocated yet.
+                format: int32
+                type: integer
             type: object
         required:
         - spec

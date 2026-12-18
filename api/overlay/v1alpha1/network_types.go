@@ -57,6 +57,18 @@ type NetworkStatus struct {
 	// +patchMergeKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// vni is the allocated VNI value. Nil when no VNI has been allocated yet.
+	// +optional
+	VNI *int32 `json:"vni,omitempty"`
+
+	// fabricRef references the Fabric that realizes this Network.
+	// +optional
+	FabricRef *v1alpha1.LocalObjectReference `json:"fabricRef,omitempty"`
+
+	// attachmentCount is the number of NetworkAttachments referencing this Network.
+	// +optional
+	AttachmentCount int32 `json:"attachmentCount,omitempty"`
 }
 
 // +kubebuilder:object:root=true

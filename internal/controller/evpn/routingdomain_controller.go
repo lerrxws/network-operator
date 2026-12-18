@@ -269,7 +269,7 @@ func (r *RoutingDomainReconciler) reconcileVNIClaim(ctx context.Context, rd *ove
 		Namespace: rd.Namespace,
 	}
 
-	return resolveVNIClaim(ctx, r.Client, rd, fabric, claim, map[string]string{
+	return resolveVNIClaim(ctx, r.Client, rd, v1alpha1.ReadyCondition, fabric, claim, map[string]string{
 		evpnv1alpha1.RoutingDomainLabel: rd.Name,
 	})
 }

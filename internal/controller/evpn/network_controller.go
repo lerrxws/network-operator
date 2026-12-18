@@ -6,6 +6,7 @@ package evpn
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/ironcore-dev/network-operator/api/core/v1alpha1"
 	evpnv1alpha1 "github.com/ironcore-dev/network-operator/api/evpn/v1alpha1"
@@ -101,7 +103,7 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ 
 	}
 
 	orig := net.DeepCopy()
-	if conditions.InitializeConditions(net, v1alpha1.ReadyCondition) {
+	if conditions.InitializeConditions(net, v1alpha1.ReadyCondition, evpnv1alpha1.VNIAllocatedCondition, evpnv1alpha1.RealizedCondition) {
 		log.V(1).Info("Initializing status conditions")
 		return ctrl.Result{}, r.Status().Update(ctx, net)
 	}
@@ -156,7 +158,8 @@ func (r *NetworkReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manag
 					newNA := e.ObjectNew.(*overlayv1alpha1.NetworkAttachment)
 					return !equality.Semantic.DeepEqual(oldNA.Status.ForwardingContextRef, newNA.Status.ForwardingContextRef) ||
 						!equality.Semantic.DeepEqual(oldNA.DeletionTimestamp, newNA.DeletionTimestamp) ||
-						!equality.Semantic.DeepEqual(oldNA.Status.Interfaces, newNA.Status.Interfaces)
+						!equality.Semantic.DeepEqual(oldNA.Status.Interfaces, newNA.Status.Interfaces) ||
+						conditions.IsReady(oldNA) != conditions.IsReady(newNA)
 				},
 				GenericFunc: func(event.GenericEvent) bool {
 					return false
@@ -194,11 +197,31 @@ func (r *NetworkReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manag
 }
 
 func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.Network) error {
+	defer conditions.RecomputeReady(net)
+
 	// Network realization currently supports only EVPN; revisit dispatch when another forwarding mechanism is added.
 	attachments := &overlayv1alpha1.NetworkAttachmentList{}
 	if err := r.List(ctx, attachments, client.InNamespace(net.Namespace), client.MatchingFields{networkAttachmentNetworkRefKey: net.Name}); err != nil {
 		return fmt.Errorf("list network attachments for network %q: %w", net.Name, err)
 	}
+	net.Status.AttachmentCount = int32(len(attachments.Items)) // #nosec G115 -- attachment count per Network cannot exceed int32.
+
+	realized := metav1.Condition{
+		Type:    evpnv1alpha1.RealizedCondition,
+		Status:  metav1.ConditionFalse,
+		Reason:  evpnv1alpha1.NotRealizedReason,
+		Message: "No ready NetworkAttachments",
+	}
+	for i := range attachments.Items {
+		na := &attachments.Items[i]
+		if na.DeletionTimestamp.IsZero() && conditions.IsReady(na) {
+			realized.Status = metav1.ConditionTrue
+			realized.Reason = evpnv1alpha1.RealizedReason
+			realized.Message = "Network is realized by at least one NetworkAttachment"
+			break
+		}
+	}
+	conditions.Set(net, realized)
 
 	var forwardingContextRef *v1alpha1.TypedLocalObjectReference
 	for i := range attachments.Items {
@@ -212,7 +235,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 		}
 		if forwardingContextRef != nil && *forwardingContextRef != *ref {
 			conditions.Set(net, metav1.Condition{
-				Type:    v1alpha1.ReadyCondition,
+				Type:    evpnv1alpha1.VNIAllocatedCondition,
 				Status:  metav1.ConditionFalse,
 				Reason:  evpnv1alpha1.StretchedNetworkNotSupportedReason,
 				Message: "NetworkAttachments resolve to different forwarding contexts",
@@ -226,7 +249,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 	// otherwise the VNI is allocated from the Fabric's pool via a Claim. The route target is
 	// auto-derived from the VNI in both cases. The webhook enforces label immutability
 	// and rejects pinned-VNI conflicts visible at validation time.
-	_, hasVNILabel := net.Labels[evpnv1alpha1.DangerouslySetVNILabel]
+	vniValue, hasVNILabel := net.Labels[evpnv1alpha1.DangerouslySetVNILabel]
 
 	claim := &poolv1alpha1.Claim{
 		Name:      "vni-" + hash(net),
@@ -242,7 +265,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 			owner := metav1.GetControllerOf(claim)
 			if owner == nil {
 				conditions.Set(net, metav1.Condition{
-					Type:    v1alpha1.ReadyCondition,
+					Type:    evpnv1alpha1.VNIAllocatedCondition,
 					Status:  metav1.ConditionFalse,
 					Reason:  evpnv1alpha1.FabricResolutionFailedReason,
 					Message: fmt.Sprintf("VNI claim %q has no Fabric controller owner", claim.Name),
@@ -258,7 +281,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 
 		if forwardingContextRef == nil {
 			conditions.Set(net, metav1.Condition{
-				Type:    v1alpha1.ReadyCondition,
+				Type:    evpnv1alpha1.VNIAllocatedCondition,
 				Status:  metav1.ConditionFalse,
 				Reason:  v1alpha1.WaitingForDependenciesReason,
 				Message: "Waiting for NetworkAttachments to resolve a forwarding context",
@@ -271,7 +294,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 	if err := r.Get(ctx, client.ObjectKey{Namespace: net.Namespace, Name: forwardingContextRef.Name}, fabric); err != nil {
 		if apierrors.IsNotFound(err) {
 			conditions.Set(net, metav1.Condition{
-				Type:    v1alpha1.ReadyCondition,
+				Type:    evpnv1alpha1.VNIAllocatedCondition,
 				Status:  metav1.ConditionFalse,
 				Reason:  evpnv1alpha1.FabricResolutionFailedReason,
 				Message: fmt.Sprintf("Fabric %q not found", forwardingContextRef.Name),
@@ -280,9 +303,10 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 		}
 		return fmt.Errorf("get fabric %q: %w", forwardingContextRef.Name, err)
 	}
+	net.Status.FabricRef = &v1alpha1.LocalObjectReference{Name: fabric.Name}
 
 	if !hasVNILabel {
-		allocatedClaim, err := resolveVNIClaim(ctx, r.Client, net, fabric, claim, map[string]string{
+		allocatedClaim, err := resolveVNIClaim(ctx, r.Client, net, evpnv1alpha1.VNIAllocatedCondition, fabric, claim, map[string]string{
 			evpnv1alpha1.NetworkLabel: net.Name,
 		})
 		if err != nil {
@@ -291,13 +315,25 @@ func (r *NetworkReconciler) reconcile(ctx context.Context, net *overlayv1alpha1.
 		if allocatedClaim == nil {
 			return nil
 		}
+		vniValue = allocatedClaim.Status.Value
 	}
 
+	vni, err := strconv.ParseUint(vniValue, 10, 24)
+	if err != nil || vni == 0 || vni > maxVNI {
+		conditions.Set(net, metav1.Condition{
+			Type:    evpnv1alpha1.VNIAllocatedCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  evpnv1alpha1.InvalidVNIReason,
+			Message: fmt.Sprintf("VNI %q is invalid", vniValue),
+		})
+		return reconcile.TerminalError(fmt.Errorf("invalid VNI %q", vniValue))
+	}
+	net.Status.VNI = new(int32(vni)) // #nosec G115
 	conditions.Set(net, metav1.Condition{
-		Type:    v1alpha1.ReadyCondition,
+		Type:    evpnv1alpha1.VNIAllocatedCondition,
 		Status:  metav1.ConditionTrue,
-		Reason:  v1alpha1.ReadyReason,
-		Message: "Network is ready",
+		Reason:  evpnv1alpha1.VNIAllocatedReason,
+		Message: fmt.Sprintf("VNI %d allocated", vni),
 	})
 
 	return nil
